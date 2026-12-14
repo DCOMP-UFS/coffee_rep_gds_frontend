@@ -1,4 +1,4 @@
-import { formatAuditDetails } from "./format-details";
+import { auditDetailItems, formatAuditDetails } from "./format-details";
 
 describe("formatAuditDetails", () => {
 	it("devolve vazio sem detalhes", () => {
@@ -89,5 +89,55 @@ describe("formatAuditDetails", () => {
 		expect(formatAuditDetails({ observacao: "Teste", constructor: "x" })).toBe(
 			"observacao: Teste · constructor: x",
 		);
+	});
+});
+
+describe("auditDetailItems", () => {
+	it("devolve lista vazia sem detalhes", () => {
+		expect(auditDetailItems(null)).toEqual([]);
+		expect(auditDetailItems({})).toEqual([]);
+	});
+
+	it("repete as regras do resumo, com rótulo e valor já traduzidos", () => {
+		expect(
+			auditDetailItems({
+				salaId: 3,
+				sala: "Consultório 3",
+				solicitanteId: 7,
+				solicitante: "Ana Souza",
+				recorrente: true,
+				horaInicio: "2026-10-05T08:00:00",
+				role: "ADMIN",
+				backfill: true,
+				email: "",
+			}),
+		).toEqual([
+			{ key: "sala", label: "Sala", value: "Consultório 3" },
+			{ key: "solicitante", label: "Solicitante", value: "Ana Souza" },
+			{ key: "recorrente", label: "Recorrente", value: "sim" },
+			{ key: "horaInicio", label: "Início", value: "05/10/2026 08:00" },
+			{ key: "role", label: "Perfil", value: "Administrador de tecnologia" },
+		]);
+	});
+
+	it("mantém o número quando o nome não veio e a chave desconhecida como veio", () => {
+		expect(auditDetailItems({ salaId: 3, observacao: "Teste", constructor: "x" })).toEqual([
+			{ key: "salaId", label: "Sala", value: "#3" },
+			{ key: "observacao", label: "observacao", value: "Teste" },
+			{ key: "constructor", label: "constructor", value: "x" },
+		]);
+	});
+
+	it("gera o mesmo resumo que formatAuditDetails", () => {
+		const details = {
+			usuario: "Ana Souza",
+			perfilAnterior: "VIEWER",
+			perfilNovo: "COORDINATOR",
+		};
+		expect(
+			auditDetailItems(details)
+				.map((item) => `${item.label}: ${item.value}`)
+				.join(" · "),
+		).toBe(formatAuditDetails(details));
 	});
 });
