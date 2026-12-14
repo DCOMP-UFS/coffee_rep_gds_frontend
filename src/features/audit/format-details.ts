@@ -66,19 +66,40 @@ function isRedundantId(key: string, details: Record<string, unknown>): boolean {
 	return nameKeys.some((nameKey) => details[nameKey] !== null && details[nameKey] !== undefined);
 }
 
-/** Resumo legível dos detalhes do evento, no formato `Rótulo: valor · Rótulo: valor`. */
-export function formatAuditDetails(details: Record<string, unknown> | null | undefined): string {
-	if (!details) return "";
+function isVisibleDetail(key: string, value: unknown, details: Record<string, unknown>): boolean {
+	return (
+		!HIDDEN_KEYS.has(key) &&
+		value !== null &&
+		value !== undefined &&
+		value !== "" &&
+		!isRedundantId(key, details)
+	);
+}
+
+export interface AuditDetailItem {
+	key: string;
+	label: string;
+	value: string;
+}
+
+/** Itens legíveis dos detalhes, na mesma ordem e com as mesmas omissões do resumo da linha. */
+export function auditDetailItems(
+	details: Record<string, unknown> | null | undefined,
+): AuditDetailItem[] {
+	if (!details) return [];
 
 	return Object.entries(details)
-		.filter(
-			([key, value]) =>
-				!HIDDEN_KEYS.has(key) &&
-				value !== null &&
-				value !== undefined &&
-				value !== "" &&
-				!isRedundantId(key, details),
-		)
-		.map(([key, value]) => `${lookup(DETAIL_LABELS, key) ?? key}: ${formatValue(key, value)}`)
+		.filter(([key, value]) => isVisibleDetail(key, value, details))
+		.map(([key, value]) => ({
+			key,
+			label: lookup(DETAIL_LABELS, key) ?? key,
+			value: formatValue(key, value),
+		}));
+}
+
+/** Resumo legível dos detalhes do evento, no formato `Rótulo: valor · Rótulo: valor`. */
+export function formatAuditDetails(details: Record<string, unknown> | null | undefined): string {
+	return auditDetailItems(details)
+		.map((item) => `${item.label}: ${item.value}`)
 		.join(" · ");
 }

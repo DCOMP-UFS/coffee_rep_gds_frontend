@@ -5,7 +5,7 @@ import {
 	type RowData,
 	useReactTable,
 } from "@tanstack/react-table";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { TableSkeleton } from "@/components/feedback/TableSkeleton";
 import {
@@ -42,6 +42,8 @@ interface DataTableProps<TData> {
 	header?: ReactNode;
 	footer?: ReactNode;
 	caption: string;
+	/** Conteúdo da linha extra, abaixo da linha de dados, quando a expansão está aberta. */
+	renderExpandedRow?: (row: TData) => ReactNode;
 }
 
 /**
@@ -62,6 +64,7 @@ export function DataTable<TData>({
 	header,
 	footer,
 	caption,
+	renderExpandedRow,
 }: DataTableProps<TData>) {
 	const table = useReactTable({
 		data,
@@ -109,21 +112,36 @@ export function DataTable<TData>({
 					{isLoading ? (
 						<TableSkeleton rows={skeletonRows} columns={columns.length} />
 					) : (
-						table.getRowModel().rows.map((row) => (
-							<TableRow key={row.id}>
-								{row.getVisibleCells().map((cell) => (
-									<TableCell
-										key={cell.id}
-										className={cn(
-											"px-4 py-3 whitespace-normal wrap-break-word",
-											cell.column.columnDef.meta?.className,
-										)}
-									>
-										{flexRender(cell.column.columnDef.cell, cell.getContext())}
-									</TableCell>
-								))}
-							</TableRow>
-						))
+						table.getRowModel().rows.map((row) => {
+							const expandedContent = renderExpandedRow?.(row.original);
+							return (
+								<Fragment key={row.id}>
+									<TableRow aria-expanded={expandedContent ? true : undefined}>
+										{row.getVisibleCells().map((cell) => (
+											<TableCell
+												key={cell.id}
+												className={cn(
+													"px-4 py-3 whitespace-normal wrap-break-word",
+													cell.column.columnDef.meta?.className,
+												)}
+											>
+												{flexRender(cell.column.columnDef.cell, cell.getContext())}
+											</TableCell>
+										))}
+									</TableRow>
+									{expandedContent ? (
+										<TableRow>
+											<TableCell
+												colSpan={columns.length}
+												className="bg-muted/30 px-4 py-3 whitespace-normal"
+											>
+												{expandedContent}
+											</TableCell>
+										</TableRow>
+									) : null}
+								</Fragment>
+							);
+						})
 					)}
 				</TableBody>
 			</Table>

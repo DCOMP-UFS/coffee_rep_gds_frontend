@@ -4,6 +4,7 @@ import { renderApp } from "@test/render-app";
 import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { GENERIC_ERROR_MESSAGE, SESSION_EXPIRED_MESSAGE } from "@/lib/api/error-handler";
+import { auditKeys } from "./query-keys";
 import { CREATED_TO_BEFORE_FROM_MESSAGE } from "./schemas";
 import type { AuditEvent } from "./types";
 
@@ -138,6 +139,137 @@ describe("Histórico", () => {
 		const unknown = within(rowOf("Carla Gestão"));
 		expect(unknown.getByText("report.export")).toBeInTheDocument();
 		expect(unknown.getByText("report")).toBeInTheDocument();
+		expect(unknown.getByText("—")).toBeInTheDocument();
+		expect(unknown.queryByRole("button", { name: /detalhes do evento/i })).not.toBeInTheDocument();
+	});
+
+	it("expande uma linha por vez e recolhe ao pedir de novo", async () => {
+		mockAudit();
+		const { user } = renderHistory();
+		await screen.findByText("João Recepção");
+
+		const seriesButton = screen.getByRole("button", { name: "Ver detalhes do evento 100" });
+		expect(seriesButton).toHaveAttribute("aria-expanded", "false");
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+
+		await user.click(seriesButton);
+
+		expect(screen.getByRole("button", { name: "Ocultar detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		const panel = document.getElementById("audit-details-100");
+		expect(panel).toBeInTheDocument();
+		const details = within(panel as HTMLElement);
+		expect(details.getByText("Sala")).toBeInTheDocument();
+		expect(details.getByText("Consultório 3")).toBeInTheDocument();
+		expect(details.getByText("Solicitante")).toBeInTheDocument();
+		expect(details.getByText("Ana Souza")).toBeInTheDocument();
+		expect(details.queryByText("salaId")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Ver detalhes do evento 101" })).toHaveAttribute(
+			"aria-expanded",
+			"false",
+		);
+
+		await user.click(screen.getByRole("button", { name: "Ver detalhes do evento 101" }));
+
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+		expect(document.getElementById("audit-details-101")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Ver detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"false",
+		);
+
+		await user.click(screen.getByRole("button", { name: "Ocultar detalhes do evento 101" }));
+		expect(document.getElementById("audit-details-101")).not.toBeInTheDocument();
+	});
+
+	it("abre e fecha os detalhes pelo teclado", async () => {
+		mockAudit();
+		const { user } = renderHistory();
+		await screen.findByText("João Recepção");
+
+		const button = screen.getByRole("button", { name: "Ver detalhes do evento 100" });
+		button.focus();
+		await user.keyboard("{Enter}");
+
+		const hideButton = screen.getByRole("button", { name: "Ocultar detalhes do evento 100" });
+		expect(hideButton).toHaveAttribute("aria-expanded", "true");
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+
+		hideButton.focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: "Ver detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"false",
+		);
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+
+		screen.getByRole("button", { name: "Ver detalhes do evento 100" }).focus();
+		await user.keyboard(" ");
+		expect(screen.getByRole("button", { name: "Ocultar detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+
+		screen.getByRole("button", { name: "Ocultar detalhes do evento 100" }).focus();
+		await user.keyboard(" ");
+		expect(screen.getByRole("button", { name: "Ver detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"false",
+		);
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+	});
+
+	it("mantém a expansão quando a mesma consulta é recarregada", async () => {
+		const audit = mockAudit();
+		const { user, queryClient } = renderHistory();
+		await screen.findByText("João Recepção");
+
+		await user.click(screen.getByRole("button", { name: "Ver detalhes do evento 100" }));
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+
+		const requestsBefore = audit.requests.length;
+		await queryClient.refetchQueries({ queryKey: auditKeys.all });
+		await waitFor(() => expect(audit.requests.length).toBeGreaterThan(requestsBefore));
+
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Ocultar detalhes do evento 100" })).toHaveAttribute(
+			"aria-expanded",
+			"true",
+		);
+	});
+
+	it("recolhe a linha expandida ao paginar, filtrar ou mudar o tamanho da página", async () => {
+		const audit = mockAudit();
+		const { user } = renderHistory();
+		await screen.findByText("João Recepção");
+
+		await user.click(screen.getByRole("button", { name: "Ver detalhes do evento 100" }));
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Próxima página" }));
+		await waitFor(() => expect(audit.last()).toMatchObject({ page: "1" }));
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Página anterior" }));
+		await screen.findByText("João Recepção");
+		await user.click(screen.getByRole("button", { name: "Ver detalhes do evento 100" }));
+		expect(document.getElementById("audit-details-100")).toBeInTheDocument();
+
+		await selectFilter(user, "Entidade", "Reserva");
+		await waitFor(() => expect(audit.last()).toMatchObject({ entityType: "reservation" }));
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
+		await screen.findByText("João Recepção");
+		await user.click(screen.getByRole("button", { name: "Ver detalhes do evento 100" }));
+
+		await user.click(screen.getByRole("combobox", { name: "Itens por página" }));
+		await user.click(await screen.findByRole("option", { name: "20" }));
+		await waitFor(() => expect(audit.last()).toMatchObject({ size: "20" }));
+		expect(document.getElementById("audit-details-100")).not.toBeInTheDocument();
 	});
 
 	it("aplica a busca, sem espaços nas pontas, e os selects na hora", async () => {
