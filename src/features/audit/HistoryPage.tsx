@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { ColumnDef } from "@tanstack/react-table";
 import { History } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { DataTable } from "@/components/data-table/DataTable";
 import { PaginationBar } from "@/components/data-table/PaginationBar";
@@ -22,6 +22,7 @@ import { useFilteredPage } from "@/hooks/use-filtered-page";
 import { useValidFilterValues } from "@/hooks/use-valid-filter-values";
 import { formatIsoDateTimeBr } from "@/shared/format/br-format";
 import { maskDate } from "@/shared/format/masks";
+import { AuditDetailsCell, AuditDetailsList } from "./AuditDetailsCell";
 import {
 	AUDIT_SORT_OPTIONS,
 	type AuditSort,
@@ -30,7 +31,7 @@ import {
 	hasActiveHistoryFilters,
 	toAuditListParams,
 } from "./filters";
-import { formatAuditDetails } from "./format-details";
+import { auditDetailItems } from "./format-details";
 import { useAuditEvents } from "./hooks";
 import {
 	AUDIT_ACTION_OPTIONS,
@@ -51,41 +52,49 @@ import type { AuditEvent } from "./types";
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
-const columns: ColumnDef<AuditEvent>[] = [
-	{
-		id: "createdAt",
-		header: "Data",
-		meta: { className: "whitespace-nowrap" },
-		cell: ({ row }) => formatIsoDateTimeBr(row.original.createdAt) || "—",
-	},
-	{
-		id: "action",
-		header: "Ação",
-		cell: ({ row }) => (
-			<div className="flex flex-wrap items-center gap-2">
-				<span className="font-medium">{auditActionLabel(row.original.action)}</span>
-				{isImportedEvent(row.original) && <StatusBadge tone="neutral">Importado</StatusBadge>}
-			</div>
-		),
-	},
-	{
-		id: "entity",
-		header: "Entidade",
-		meta: { className: "whitespace-nowrap" },
-		cell: ({ row }) => auditEntityLabel(row.original),
-	},
-	{ accessorKey: "actorName", header: "Responsável" },
-	{
-		id: "details",
-		header: "Detalhes",
-		meta: { className: "min-w-64" },
-		cell: ({ row }) => (
-			<span className="text-sm text-muted-foreground">
-				{formatAuditDetails(row.original.details)}
-			</span>
-		),
-	},
-];
+function historyColumns(
+	expandedEventId: number | null,
+	onToggleDetails: (eventId: number) => void,
+): ColumnDef<AuditEvent>[] {
+	return [
+		{
+			id: "createdAt",
+			header: "Data",
+			meta: { className: "whitespace-nowrap" },
+			cell: ({ row }) => formatIsoDateTimeBr(row.original.createdAt) || "—",
+		},
+		{
+			id: "action",
+			header: "Ação",
+			cell: ({ row }) => (
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="font-medium">{auditActionLabel(row.original.action)}</span>
+					{isImportedEvent(row.original) && <StatusBadge tone="neutral">Importado</StatusBadge>}
+				</div>
+			),
+		},
+		{
+			id: "entity",
+			header: "Entidade",
+			meta: { className: "whitespace-nowrap" },
+			cell: ({ row }) => auditEntityLabel(row.original),
+		},
+		{ accessorKey: "actorName", header: "Responsável" },
+		{
+			id: "details",
+			header: "Detalhes",
+			meta: { className: "min-w-64" },
+			cell: ({ row }) => (
+				<AuditDetailsCell
+					eventId={row.original.id}
+					details={row.original.details}
+					expanded={expandedEventId === row.original.id}
+					onToggle={() => onToggleDetails(row.original.id)}
+				/>
+			),
+		},
+	];
+}
 
 export function HistoryPage() {
 	const [sort, setSort] = useState<AuditSort>(DEFAULT_HISTORY_FILTERS.sort);
@@ -109,14 +118,44 @@ export function HistoryPage() {
 
 	const filters: HistoryFilters = { ...toAuditFilters(valid), q: search.applied, sort };
 	const [page, setPage] = useFilteredPage(filters);
-	const events = useAuditEvents(toAuditListParams(filters, page, size));
+	const listParams = toAuditListParams(filters, page, size);
+	const events = useAuditEvents(listParams);
 
 	const pageInfo = events.data?.page;
 	const data = useMemo(() => events.data?.content ?? [], [events.data]);
 	const hasFilters = hasActiveHistoryFilters(filters);
 	const canClear = isDirty || sort !== DEFAULT_HISTORY_FILTERS.sort;
+	// Paginar, filtrar ou mudar o tamanho da lista fecha a linha. Um refetch da mesma consulta
+	// mantém a expansão enquanto o evento continuar na página.
+	const expansionScope = JSON.stringify(listParams);
+	const [expansion, setExpansion] = useState({
+		scope: expansionScope,
+		eventId: null as number | null,
+	});
+	if (expansion.scope !== expansionScope) {
+		setExpansion({ scope: expansionScope, eventId: null });
+	}
+	const expandedStillVisible =
+		expansion.eventId !== null && data.some((event) => event.id === expansion.eventId);
+	const expandedEventId =
+		expansion.scope === expansionScope && expandedStillVisible ? expansion.eventId : null;
 
 	useClampPage({ page, pageInfo, isPlaceholderData: events.isPlaceholderData, setPage });
+
+	const toggleDetails = useCallback(
+		(eventId: number) => {
+			setExpansion((current) => {
+				const currentId = current.scope === expansionScope ? current.eventId : null;
+				return { scope: expansionScope, eventId: currentId === eventId ? null : eventId };
+			});
+		},
+		[expansionScope],
+	);
+
+	const columns = useMemo(
+		() => historyColumns(expandedEventId, toggleDetails),
+		[expandedEventId, toggleDetails],
+	);
 
 	const clearFilters = () => {
 		reset(EMPTY_AUDIT_FILTERS_FORM);
@@ -197,6 +236,12 @@ export function HistoryPage() {
 					columns={columns}
 					data={data}
 					getRowId={(event) => String(event.id)}
+					renderExpandedRow={(event) => {
+						if (expandedEventId !== event.id) return null;
+						const items = auditDetailItems(event.details);
+						if (items.length === 0) return null;
+						return <AuditDetailsList eventId={event.id} items={items} />;
+					}}
 					isLoading={events.isPending}
 					isError={events.isError}
 					onRetry={() => events.refetch()}
